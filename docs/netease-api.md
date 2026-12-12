@@ -8,6 +8,7 @@
 - [加密机制](#加密机制)
 - [API 端点](#api-端点)
   - [搜索](#搜索)
+  - [歌手和专辑](#歌手和专辑)
   - [歌曲详情](#歌曲详情)
   - [播放链接](#播放链接)
   - [歌词](#歌词)
@@ -21,41 +22,26 @@
 
 ## 认证
 
-所有需要登录的 API 调用依赖 `MUSIC_U` cookie。
+运行 `ncmdump-cli login`，使用网易云音乐 App 扫码并在手机上确认。已登录时命令直接核对当前账号。只需检查时使用 `ncmdump-cli status --json`。`me`、`whoami` 和 `login --check` 也只查询状态。
 
-### 获取方式
+- macOS 本地图形会话使用独立的 WebKit 官网窗口。网页加载后会尝试打开扫码弹窗。若只看见首页，请点右上角的「登录」。
+- SSH 或其他平台默认在交互式终端显示二维码。`--qr` 和 `--web`（仅 macOS）可以指定方式。扫码等待时间默认为 180 秒，`--timeout` 接受 10 到 900 秒。
+- 切换账号用 `login --refresh`。新授权通过账号校验后才写入。取消、超时或验证失败都会保留原账号。
+- `logout` 只清除本机的网易云登录。自动化任务使用 `status` 并检查退出码，遇到登录问题交由用户交互授权。请避免在命令参数、日志或脚本里保存登录凭据。
 
-1. 浏览器登录 [music.163.com](https://music.163.com)
-2. 打开开发者工具（F12）→ Application → Cookies
-3. 复制 `MUSIC_U` 字段的值
-
-### 存储
-
-Cookie 持久化到 `~/.config/ncmdump/session.json`：
-
-```json
-{
-  "MUSIC_U": "00AABBCC..."
-}
-```
-
-### 有效期
-
-`MUSIC_U` 通常有效数月至一年，除非主动退出登录或修改密码。
+本机登录存放在系统配置目录下的 `ncmdump/session.json`。macOS 默认配置目录为 `~/Library/Application Support`，Linux 默认是 `~/.config`，也支持 `XDG_CONFIG_HOME`。Unix 上新建的网易云登录文件仅当前用户可读写。
 
 ### Rust 用法
 
 ```rust
-use netease_api::auth::Session;
 use netease_api::NeteaseClient;
 
-// 保存 cookie
-let session = Session { music_u: Some("YOUR_MUSIC_U".into()) };
-session.save().unwrap();
-
-// 创建客户端（自动从磁盘加载 session）
-let client = NeteaseClient::new().unwrap();
+let client = NeteaseClient::new()?;
+let profile = client.user_info()?;
+println!("{}", profile.nickname);
 ```
+
+未保存登录时，客户端仍可查询可公开访问的内容。`user_info` 要求有有效的用户 ID 和昵称。
 
 ---
 
@@ -93,7 +79,7 @@ params=<url_encoded_base64>&encSecKey=<256_hex_chars>
 
 **方法**: `NeteaseClient::search(keyword, search_type, limit, offset)`
 
-**端点**: `POST /weapi/cloudsearch/get/web`
+**端点**: `POST /weapi/search/get`
 
 **请求参数**:
 
@@ -138,6 +124,15 @@ params=<url_encoded_base64>&encSecKey=<256_hex_chars>
 | 1000 (歌单) | `playlists` | `playlistCount` |
 
 ---
+
+### 歌手和专辑
+
+| Rust 方法 | 服务接口 | 返回内容 |
+|---|---|---|
+| `artist_albums(id, limit, offset)` | `GET /api/artist/albums/{id}` | `artist`、`albums`、`more`、`limit`、`offset` |
+| `album_detail(id)` | `POST /weapi/v1/album/{id}` | `album`、`artists` 和按专辑顺序排列的 `tracks` |
+
+歌手目录接口使用公开请求。遇到 `-460` 时请稍后重试。可用 `search` 按名称查专辑，再用 `album` 确认歌手 ID 和曲目。关键词结果可能包含同名歌手与合辑。
 
 ### 歌曲详情
 
@@ -286,7 +281,7 @@ params=<url_encoded_base64>&encSecKey=<256_hex_chars>
     "coverImgUrl": "https://p1.music.126.net/...",
     "trackCount": 50,
     "creator": {
-      "userId": 413184081,
+      "userId": 10001,
       "nickname": "用户名"
     },
     "tracks": [
@@ -322,8 +317,8 @@ params=<url_encoded_base64>&encSecKey=<256_hex_chars>
 {
   "code": 200,
   "profile": {
-    "userId": 413184081,
-    "nickname": "为什么我说你",
+    "userId": 10001,
+    "nickname": "示例用户",
     "avatarUrl": "https://p1.music.126.net/..."
   }
 }
@@ -381,7 +376,7 @@ params=<url_encoded_base64>&encSecKey=<256_hex_chars>
 |----------|----------|
 | `NeteaseError::Http` | 网络连接失败、超时、TLS 错误 |
 | `NeteaseError::Api { code, message }` | API 返回非 200 状态码 |
-| `NeteaseError::NotLoggedIn` | 未配置 `MUSIC_U` cookie |
+| `NeteaseError::NotLoggedIn` | 未登录或账号信息无效 |
 | `NeteaseError::Io` | 文件读写失败（session、下载） |
 | `NeteaseError::Json` | API 响应 JSON 解析失败 |
 | `NeteaseError::Other` | 其他错误（如找不到配置目录） |
@@ -393,95 +388,67 @@ params=<url_encoded_base64>&encSecKey=<256_hex_chars>
 | 200 | 成功 |
 | 301 | 未登录 / Cookie 过期 |
 | 403 | 无权限（需要 VIP 或地区限制） |
-| -460 | 请求过于频繁（反爬） |
+| -460 | 该请求暂时受限，请稍后重试 |
+| 8821 | 需要额外验证。macOS 可运行 `ncmdump-cli login --web --refresh` |
 
 ---
 
 ## CLI 命令参考
 
-### 登录
+在终端直接运行命令可以查看便于阅读的结果。脚本可加 `--json` 并通过退出码判断是否成功。下面的示例使用完整命令名，已创建短命令的用户也可以用 `ncm`。
+
+### 账号和搜索
 
 ```bash
-# 设置 MUSIC_U cookie
-ncmdump-cli login <MUSIC_U>
-
-# 检查登录状态
-ncmdump-cli login --check
-
-# 退出登录
-ncmdump-cli logout
+ncmdump-cli login
+ncmdump-cli status --json
+ncmdump-cli search 陈奕迅 孤勇者 -l 5 -p 1 --json
+ncmdump-cli s 陈奕迅 -t artist
+ncmdump-cli s 陈奕迅 -t album
+ncmdump-cli s 华语经典 -t playlist
+ncmdump-cli artist 2116 -p 1 -l 10
+ncmdump-cli album 137142551
+ncmdump-cli pl 3778678
 ```
 
-### 搜索
+`search` 的 `--type` 可取 `track`（默认）、`artist`、`album`、`playlist`。页码从 1 开始，`--limit` 可取 1 到 100，默认 20。搜索结果包含 `total`、`limit`、`offset` 和对应类型的一个数组，如 `tracks`。歌单的 `track_count` 表示服务报告的总数，`tracks` 是本次实际返回的曲目。
+
+### 歌曲、歌词和下载
 
 ```bash
-# 搜索歌曲（默认）
-ncmdump-cli search "关键词"
-
-# 搜索专辑
-ncmdump-cli search "关键词" -t album
-
-# 搜索歌手
-ncmdump-cli search "关键词" -t artist
-
-# 搜索歌单
-ncmdump-cli search "关键词" -t playlist
-
-# 限制结果数量
-ncmdump-cli search "关键词" -l 5
+ncmdump-cli info 'https://music.163.com/#/song?id=1901371647' --json
+ncmdump-cli i netease-1901371647
+ncmdump-cli lyric 1901371647 --json
+ncmdump-cli lyrics 1901371647 -o ./lyrics --json
+ncmdump-cli dl 1901371647 -q exhigh
+ncmdump-cli fetch 1901371647 -o ./music --json
 ```
 
-### 歌曲信息
+- 输入可用正整数 ID 或对应资源的网易云长链接。歌曲命令还接受 `netease-<ID>`。
+- `info` 返回 `id`、`name`、`artists`、`album`、`duration_ms`。优先从详情读取 `album.pic_url`，搜索结果可能不带封面。
+- `lyric --json` 返回可用的歌词文本 `lrc` 和译文 `tlyric`。加 `-o DIR` 后两字段改为文件路径，缺失项是 `null`。
+- `download` 的 `-o` 接受文件名或已有目录。按实际格式命名，显式指定了错误后缀时会提示修改。`-q` 支持 `standard`、`higher`、`exhigh`（默认）和 `lossless`，也支持 `128`、`192`、`320`、`flac`。
+- `fetch` 在父目录内创建 `<ID>/`，存储音频、`track.json` 和可用的原文及译文。返回的 `track` 和 `info` 结构一致。`metadata`、`audio`、`lyrics`、`translation` 存储路径，缺失的歌词路径为 `null`。`bytes` 和 `format` 表示实际音频大小和格式。
+- 仅下载有权使用的完整音频。接口只返回试听片段、文件不完整或输出已存在时，命令会报错并保留已有文件。
+
+### 批量转换和退出状态
 
 ```bash
-ncmdump-cli info <TRACK_ID>
+ncmdump-cli dump song.ncm
+ncmdump-cli dump -d ./input -r -o ./output --json
+ncmdump-cli completions zsh
 ```
 
-输出：歌名、歌手、专辑、时长。
+`dump` 默认保留原文件，`-m` 仅在对应输出已保存后删除原文件。若部分转换失败，标准输出仍列出已成功的文件，退出码为 1。
 
-### 歌词
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 1 | 服务、文件或执行错误 |
+| 2 | 命令行解析错误 |
+| 3 | 需要登录或额外验证 |
 
-```bash
-# 输出到终端
-ncmdump-cli lyric <TRACK_ID>
-
-# 保存到文件
-ncmdump-cli lyric <TRACK_ID> > song.lrc
-```
-
-### 下载
-
-```bash
-# 默认 320kbps，保存为 <TRACK_ID>.mp3
-ncmdump-cli download <TRACK_ID>
-
-# 指定音质和输出路径
-ncmdump-cli download <TRACK_ID> -q lossless -o song.flac
-
-# 音质选项：standard / higher / exhigh / lossless
-```
-
-### 歌单
-
-```bash
-ncmdump-cli playlist <PLAYLIST_ID>
-```
-
-输出：歌单名、曲目数、创建者、全部曲目列表。
-
-### 用户信息
-
-```bash
-ncmdump-cli me
-```
-
-### NCM 解密（原有功能）
-
-```bash
-ncmdump-cli dump file.ncm
-ncmdump-cli dump -d ./music -r -o ./output
-ncmdump-cli dump -d ./music -r -m
-```
+数据命令的 `--json` 成功结果写到标准输出。进度和错误写到标准错误，错误对象含 `code`（退出码）和 `error`（消息）。补全脚本是纯文本。
 
 ---
 
@@ -511,7 +478,7 @@ Bilibili 使用二维码扫码登录，流程如下：
 
 #### Session 存储
 
-- 路径: `~/.config/ncmdump/bilibili_session.json`
+- 登录文件与网易云位于同一平台配置目录，文件名为 `bilibili_session.json`。
 - 字段:
   - `sessdata` — 主会话 cookie
   - `bili_jct` — CSRF token

@@ -56,6 +56,24 @@ pub struct Track {
     pub duration_ms: u64,
 }
 
+/// Tracks and artists on a single release.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlbumDetail {
+    pub album: Album,
+    pub artists: Vec<Artist>,
+    pub tracks: Vec<Track>,
+}
+
+/// One page from an artist's discography.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistAlbums {
+    pub artist: Artist,
+    pub albums: Vec<Album>,
+    pub offset: u64,
+    pub limit: u64,
+    pub more: bool,
+}
+
 /// A playlist (song list).
 ///
 /// Returned by [`NeteaseClient::playlist_detail`](crate::NeteaseClient::playlist_detail)
@@ -82,7 +100,7 @@ pub struct Playlist {
     /// Playlist creator info.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creator: Option<UserBrief>,
-    /// Full track list (only populated by `playlist_detail`, not by search).
+    /// Available tracks (only populated by `playlist_detail`, not by search).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracks: Option<Vec<Track>>,
 }

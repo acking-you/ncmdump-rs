@@ -5,43 +5,41 @@
 //!
 //! # Authentication
 //!
-//! All API calls require a valid `MUSIC_U` cookie obtained from a logged-in
-//! browser session. The cookie is persisted to `~/.config/ncmdump/session.json`.
+//! Run `ncmdump-cli login` to authorize this device. Public requests can also
+//! run without a session. The client uses the platform configuration directory.
 //!
 //! ```no_run
-//! use netease_api::auth::Session;
 //! use netease_api::NeteaseClient;
-//!
-//! // Save cookie
-//! let session = Session { music_u: Some("YOUR_MUSIC_U".into()) };
-//! session.save().unwrap();
-//!
-//! // Create client (loads session from disk)
 //! let client = NeteaseClient::new().unwrap();
+//! let profile = client.user_info().unwrap();
 //! ```
 //!
 //! # API endpoint mapping
 //!
-//! | Method                  | WEAPI endpoint                  | Description          |
+//! | Method                  | Endpoint under /weapi unless noted                  | Description          |
 //! |-------------------------|---------------------------------|----------------------|
-//! | [`NeteaseClient::search`]         | `/cloudsearch/get/web`  | Search music         |
+//! | [`NeteaseClient::search`]         | `/search/get`  | Search music         |
+//! | [`NeteaseClient::album_detail`]    | `/v1/album/{id}`        | Tracks on a release |
+//! | [`NeteaseClient::artist_albums`]   | GET `/api/artist/albums/{id}` | Discography |
 //! | [`NeteaseClient::track_detail`]   | `/song/detail`          | Track metadata       |
 //! | [`NeteaseClient::track_url`]      | `/song/enhance/player/url` | Playback URL      |
 //! | [`NeteaseClient::track_lyric`]    | `/song/lyric`           | LRC lyrics           |
-//! | [`NeteaseClient::download_track`] | (uses `track_url`)      | Download audio file  |
+//! | [`NeteaseClient::download_track`] | (uses `track_audio`)      | Download audio file  |
 //! | [`NeteaseClient::playlist_detail`]| `/v6/playlist/detail`   | Playlist with tracks |
 //! | [`NeteaseClient::user_info`]      | `/nuser/account/get`    | Current user profile |
 //!
 //! # Encryption
 //!
-//! All requests use the WEAPI encryption scheme (double AES-128-CBC + RSA),
+//! POST requests use the WEAPI encryption scheme (double AES-128-CBC + RSA),
 //! matching the Netease web client. See [`crypto`](crate::crypto) (internal).
 
 pub mod auth;
+mod catalog;
 pub mod client;
 mod crypto;
 pub mod error;
 mod playlist;
+pub mod qr;
 mod search;
 mod track;
 pub mod types;
@@ -49,3 +47,4 @@ mod user;
 
 pub use client::NeteaseClient;
 pub use error::{NeteaseError, Result};
+pub use track::TrackAudio;

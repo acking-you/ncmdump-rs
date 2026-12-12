@@ -9,7 +9,7 @@
 //! {
 //!   "code": 200,
 //!   "profile": {
-//!     "userId": 413184081,
+//!     "userId": 10001,
 //!     "nickname": "用户名",
 //!     "avatarUrl": "https://p1.music.126.net/..."
 //!   }
@@ -36,11 +36,48 @@ impl NeteaseClient {
         }
         let data = json!({});
         let resp = self.request("/nuser/account/get", &data)?;
-        let p = &resp["profile"];
-        Ok(UserProfile {
-            id: p["userId"].as_u64().unwrap_or(0),
-            nickname: p["nickname"].as_str().unwrap_or("").to_owned(),
-            avatar_url: p["avatarUrl"].as_str().map(String::from),
-        })
+        parse_profile(&resp["profile"])
+    }
+}
+
+fn parse_profile(p: &serde_json::Value) -> Result<UserProfile> {
+    let id = p["userId"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or(NeteaseError::NotLoggedIn)?;
+    let nickname = p["nickname"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(NeteaseError::NotLoggedIn)?;
+    Ok(UserProfile {
+        id,
+        nickname: nickname.to_owned(),
+        avatar_url: p["avatarUrl"].as_str().map(String::from),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_success_code_alone_does_not_mean_authenticated() {
+        for profile in [
+            json!(null),
+            json!({}),
+            json!({"userId":0,"nickname":"Guest"}),
+            json!({"userId":4,"nickname":" "}),
+        ] {
+            assert!(matches!(
+                parse_profile(&profile),
+                Err(NeteaseError::NotLoggedIn)
+            ));
+        }
+        assert_eq!(
+            parse_profile(&json!({"userId":7,"nickname":"Test"}))
+                .unwrap()
+                .id,
+            7
+        );
     }
 }

@@ -8,11 +8,19 @@ license.workspace = true
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "~4.5.67"
 ncmdump = { path = "../ncmdump" }
 netease-api = { path = "../netease-api" }
 bilibili-api = { path = "../bilibili-api" }
 qrcode = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+url = "2"
 walkdir = "2"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
 
 [lints]
 workspace = true

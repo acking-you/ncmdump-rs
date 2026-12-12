@@ -27,19 +27,23 @@
 //! ```
 
 use crate::client::NeteaseClient;
-use crate::error::Result;
-use crate::types::{Album, Artist, Playlist, Track, UserBrief};
+use crate::error::{NeteaseError, Result};
+use crate::track::parse_track;
+use crate::types::{Playlist, UserBrief};
 use serde_json::{Value, json};
 
 impl NeteaseClient {
-    /// Get playlist detail including all tracks.
+    /// Get playlist detail including the tracks returned by the service.
     ///
-    /// Returns a [`Playlist`] with the `tracks` field populated.
+    /// Compare the returned tracks with `track_count` before treating a playlist as complete.
     /// Does not require login for public playlists.
     pub fn playlist_detail(&self, id: u64) -> Result<Playlist> {
         let data = json!({ "id": id, "n": 100_000 });
         let resp = self.request("/v6/playlist/detail", &data)?;
         let p = &resp["playlist"];
+        if p["id"].as_u64() != Some(id) {
+            return Err(NeteaseError::Other(format!("未找到歌单 {id}")));
+        }
         Ok(Playlist {
             id: p["id"].as_u64().unwrap_or(0),
             name: p["name"].as_str().unwrap_or("").to_owned(),
@@ -62,39 +66,4 @@ fn parse_creator(v: &Value) -> Option<UserBrief> {
         id: v["userId"].as_u64().unwrap_or(0),
         name: v["nickname"].as_str().unwrap_or("").to_owned(),
     })
-}
-
-fn parse_track(v: &Value) -> Track {
-    let artists = v["ar"]
-        .as_array()
-        .or_else(|| v["artists"].as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|a| Artist {
-                    id: a["id"].as_u64().unwrap_or(0),
-                    name: a["name"].as_str().unwrap_or("").to_owned(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let al = if v["al"].is_null() {
-        &v["album"]
-    } else {
-        &v["al"]
-    };
-    Track {
-        id: v["id"].as_u64().unwrap_or(0),
-        name: v["name"].as_str().unwrap_or("").to_owned(),
-        artists,
-        album: Album {
-            id: al["id"].as_u64().unwrap_or(0),
-            name: al["name"].as_str().unwrap_or("").to_owned(),
-            pic_url: al["picUrl"].as_str().map(String::from),
-        },
-        duration_ms: v["dt"]
-            .as_u64()
-            .or_else(|| v["duration"].as_u64())
-            .unwrap_or(0),
-    }
 }

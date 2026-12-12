@@ -73,10 +73,13 @@ impl NeteaseClient {
         let resp = self.request("/song/detail", &data)?;
         let songs = resp["songs"]
             .as_array()
-            .ok_or_else(|| NeteaseError::Other("missing songs".into()))?;
+            .ok_or_else(|| NeteaseError::Other("网易云响应缺少歌曲列表".into()))?;
         let song = songs
             .first()
-            .ok_or_else(|| NeteaseError::Other(format!("track not found: {id}")))?;
+            .ok_or_else(|| NeteaseError::Other(format!("未找到歌曲 {id}")))?;
+        if song["id"].as_u64() != Some(id) {
+            return Err(NeteaseError::Other(format!("未找到歌曲 {id}")));
+        }
         Ok(parse_track(song))
     }
 
@@ -91,18 +94,14 @@ impl NeteaseClient {
     /// Returns [`NeteaseError::Other`] if the track is unavailable (VIP-only,
     /// region-locked, or taken down — the API returns `url: null`).
     pub fn track_url(&self, id: u64, quality: Quality) -> Result<String> {
-        let data = json!({
-            "ids": format!("[{}]", id),
-            "br": quality.bitrate(),
-        });
+        Ok(self.track_audio(id, quality)?.url)
+    }
+
+    /// Resolve the format and temporary URL together, once per download.
+    pub fn track_audio(&self, id: u64, quality: Quality) -> Result<TrackAudio> {
+        let data = json!({"ids": format!("[{id}]"), "br":quality.bitrate()});
         let resp = self.request("/song/enhance/player/url", &data)?;
-        let url = resp["data"][0]["url"]
-            .as_str()
-            .ok_or_else(|| {
-                NeteaseError::Other("track unavailable (no copyright or VIP required)".into())
-            })?
-            .to_owned();
-        Ok(url)
+        TrackAudio::parse(&resp["data"][0], id)
     }
 
     /// Get lyrics for a track.
@@ -114,54 +113,151 @@ impl NeteaseClient {
         let data = json!({ "id": id, "lv": -1, "tv": -1 });
         let resp = self.request("/song/lyric", &data)?;
         Ok(Lyric {
-            lrc: resp["lrc"]["lyric"].as_str().map(String::from),
-            tlyric: resp["tlyric"]["lyric"].as_str().map(String::from),
+            lrc: nonempty(&resp["lrc"]["lyric"]),
+            tlyric: nonempty(&resp["tlyric"]["lyric"]),
         })
     }
 
     /// Download a track to a local file.
     ///
-    /// Combines [`track_url`](Self::track_url) + [`download`](Self::download).
+    /// Resolve the requested format and use the size to verify the completed transfer.
     /// Returns the number of bytes written to `dest`.
     pub fn download_track(&self, id: u64, quality: Quality, dest: &Path) -> Result<u64> {
-        let url = self.track_url(id, quality)?;
-        self.download(&url, dest)
+        self.track_audio(id, quality)?.download(self, dest)
     }
 }
 
-fn parse_track(v: &Value) -> Track {
+/// One authorized audio response. The temporary URL stays out of reports.
+pub struct TrackAudio {
+    url: String,
+    extension: &'static str,
+    size: Option<u64>,
+    bitrate: u64,
+}
+
+impl TrackAudio {
+    fn parse(item: &Value, id: u64) -> Result<Self> {
+        let url = item["url"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NeteaseError::Other("歌曲不可用，请确认版权、地区及会员权限".into()))?;
+        if item["id"].as_u64() != Some(id) {
+            return Err(NeteaseError::Other("下载响应中的歌曲 ID 不匹配".into()));
+        }
+        if !item["freeTrialInfo"].is_null() {
+            return Err(NeteaseError::Other("当前账号只能试听，未下载片段".into()));
+        }
+        let extension = match item["type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "mp3" => "mp3",
+            "flac" => "flac",
+            "m4a" => "m4a",
+            "aac" => "aac",
+            _ => return Err(NeteaseError::Other("网易云返回了未知音频格式".into())),
+        };
+        Ok(Self {
+            url: url.to_owned(),
+            extension,
+            size: item["size"].as_u64().filter(|v| *v > 0),
+            bitrate: item["br"].as_u64().unwrap_or_default(),
+        })
+    }
+    pub fn extension(&self) -> &'static str {
+        self.extension
+    }
+    pub fn bitrate(&self) -> u64 {
+        self.bitrate
+    }
+    pub fn download(&self, client: &NeteaseClient, dest: &Path) -> Result<u64> {
+        client.download_file(&self.url, dest, self.size)
+    }
+}
+
+fn nonempty(source: &Value) -> Option<String> {
+    source
+        .as_str()
+        .filter(|v| !v.trim().is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn parse_artist(value: &Value) -> Artist {
+    Artist {
+        id: value["id"].as_u64().unwrap_or_default(),
+        name: value["name"].as_str().unwrap_or_default().to_owned(),
+    }
+}
+
+pub(crate) fn parse_album(value: &Value) -> Album {
+    let pic_url = nonempty(&value["picUrl"]).map(|link| {
+        if let Some(tail) = link.strip_prefix("http://") {
+            format!("https://{tail}")
+        } else {
+            link
+        }
+    });
+    Album {
+        id: value["id"].as_u64().unwrap_or_default(),
+        name: value["name"].as_str().unwrap_or_default().to_owned(),
+        pic_url,
+    }
+}
+
+pub(crate) fn parse_track(v: &Value) -> Track {
     let artists = v["ar"]
         .as_array()
         .or_else(|| v["artists"].as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|a| Artist {
-                    id: a["id"].as_u64().unwrap_or(0),
-                    name: a["name"].as_str().unwrap_or("").to_owned(),
-                })
-                .collect()
-        })
+        .map(|a| a.iter().map(parse_artist).collect())
         .unwrap_or_default();
-
-    let al = if v["al"].is_null() {
+    let album = parse_album(if v["al"].is_null() {
         &v["album"]
     } else {
         &v["al"]
-    };
-    let album = Album {
-        id: al["id"].as_u64().unwrap_or(0),
-        name: al["name"].as_str().unwrap_or("").to_owned(),
-        pic_url: al["picUrl"].as_str().map(String::from),
-    };
-
+    });
     Track {
-        id: v["id"].as_u64().unwrap_or(0),
-        name: v["name"].as_str().unwrap_or("").to_owned(),
+        id: v["id"].as_u64().unwrap_or_default(),
+        name: v["name"].as_str().unwrap_or_default().to_owned(),
         artists,
         album,
         duration_ms: v["dt"]
             .as_u64()
             .or_else(|| v["duration"].as_u64())
-            .unwrap_or(0),
+            .unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consistent_track_shape_and_artwork() {
+        let album = json!({"id":2,"name":"EP","picUrl":"http://p1.music.126.net/pic.jpg"});
+        let artist = json!({"id":3,"name":"Test"});
+        let short = parse_track(&json!({"id":1,"al":album, "ar":[artist], "dt":5500}));
+        let long = parse_track(&json!({"id":1,"album":album,"artists":[artist],"duration":5500}));
+        assert_eq!(
+            short.album.pic_url.as_deref(),
+            Some("https://p1.music.126.net/pic.jpg")
+        );
+        assert_eq!(
+            serde_json::to_value(short).unwrap(),
+            serde_json::to_value(long).unwrap()
+        );
+    }
+
+    #[test]
+    fn format_comes_from_the_response_and_trials_are_not_full_songs() {
+        let mut value =
+            json!({"id":9,"url":"https://example.com/audio?name=.mp3","type":"FLAC","br":761_000});
+        let audio = TrackAudio::parse(&value, 9).unwrap();
+        assert_eq!(audio.extension(), "flac");
+        assert!(TrackAudio::parse(&value, 10).is_err());
+        value["freeTrialInfo"] = json!({"end":30});
+        assert!(TrackAudio::parse(&value, 9).is_err());
+        assert!(TrackAudio::parse(&json!({"id":9,"url":null}), 9).is_err());
     }
 }

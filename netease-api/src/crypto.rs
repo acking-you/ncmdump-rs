@@ -100,7 +100,7 @@ mod tests {
         let key: [u8; 16] = *b"0123456789abcdef";
         let iv: [u8; 16] = *b"0102030405060708";
         let encrypted = aes_cbc_encrypt(plaintext, &key, &iv);
-        assert!(!encrypted.is_empty());
+        assert_eq!(encrypted.len(), 16);
         // Ciphertext length is a multiple of 16
         assert_eq!(encrypted.len() % 16, 0);
     }
@@ -108,8 +108,8 @@ mod tests {
     #[test]
     fn weapi_produces_nonempty_output() {
         let payload = weapi_encrypt(r#"{"s":"test","type":1}"#);
-        assert!(!payload.params.is_empty());
-        assert!(!payload.enc_sec_key.is_empty());
+        assert_ne!(payload.params, "");
+        assert!(payload.enc_sec_key.bytes().all(|c| c.is_ascii_hexdigit()));
         // encSecKey should be 256 hex chars (128 bytes)
         assert_eq!(payload.enc_sec_key.len(), 256);
     }

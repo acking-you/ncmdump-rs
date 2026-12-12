@@ -1,6 +1,6 @@
 //! Search API.
 //!
-//! Endpoint: `POST /weapi/cloudsearch/get/web`
+//! Endpoint: `POST /weapi/search/get`
 //!
 //! Request parameters (encrypted):
 //! - `s` — search keyword
@@ -26,8 +26,9 @@
 //! ```
 
 use crate::client::NeteaseClient;
-use crate::error::Result;
-use crate::types::{Album, Artist, Playlist, SearchResult, SearchType, Track, UserBrief};
+use crate::error::{NeteaseError, Result};
+use crate::track::{parse_album, parse_artist, parse_track};
+use crate::types::{Playlist, SearchResult, SearchType, UserBrief};
 use serde_json::{Value, json};
 
 impl NeteaseClient {
@@ -52,98 +53,45 @@ impl NeteaseClient {
             "type": search_type as u64,
             "limit": limit,
             "offset": offset,
+            "total": true,
         });
-        let resp = self.request("/cloudsearch/get/web", &data)?;
-        let result = &resp["result"];
-
-        let mut sr = SearchResult {
-            total: 0,
-            offset,
-            limit,
-            tracks: None,
-            albums: None,
-            playlists: None,
-            artists: None,
-        };
-
-        match search_type {
-            SearchType::Track => {
-                sr.total = result["songCount"].as_u64().unwrap_or(0);
-                sr.tracks = Some(parse_tracks(result["songs"].as_array()));
-            }
-            SearchType::Album => {
-                sr.total = result["albumCount"].as_u64().unwrap_or(0);
-                sr.albums = Some(parse_albums(result["albums"].as_array()));
-            }
-            SearchType::Artist => {
-                sr.total = result["artistCount"].as_u64().unwrap_or(0);
-                sr.artists = Some(parse_artists(result["artists"].as_array()));
-            }
-            SearchType::Playlist => {
-                sr.total = result["playlistCount"].as_u64().unwrap_or(0);
-                sr.playlists = Some(parse_playlists(result["playlists"].as_array()));
-            }
-        }
-
-        Ok(sr)
+        let resp = self.request("/search/get", &data)?;
+        parse_page(&resp["result"], search_type, limit, offset)
     }
 }
 
-fn parse_tracks(arr: Option<&Vec<Value>>) -> Vec<Track> {
-    let Some(arr) = arr else { return vec![] };
-    arr.iter()
-        .map(|v| {
-            let artists = v["ar"]
-                .as_array()
-                .or_else(|| v["artists"].as_array())
-                .map(|a| {
-                    a.iter()
-                        .map(|x| Artist {
-                            id: x["id"].as_u64().unwrap_or(0),
-                            name: x["name"].as_str().unwrap_or("").to_owned(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let al = if v["al"].is_null() {
-                &v["album"]
-            } else {
-                &v["al"]
-            };
-            Track {
-                id: v["id"].as_u64().unwrap_or(0),
-                name: v["name"].as_str().unwrap_or("").to_owned(),
-                artists,
-                album: Album {
-                    id: al["id"].as_u64().unwrap_or(0),
-                    name: al["name"].as_str().unwrap_or("").to_owned(),
-                    pic_url: al["picUrl"].as_str().map(String::from),
-                },
-                duration_ms: v["dt"].as_u64().unwrap_or(0),
-            }
-        })
-        .collect()
+fn parse_page(result: &Value, kind: SearchType, limit: u64, offset: u64) -> Result<SearchResult> {
+    let (count, field) = match kind {
+        SearchType::Track => ("songCount", "songs"),
+        SearchType::Artist => ("artistCount", "artists"),
+        SearchType::Album => ("albumCount", "albums"),
+        SearchType::Playlist => ("playlistCount", "playlists"),
+    };
+    let malformed = || NeteaseError::Other(format!("网易云搜索响应缺少有效的 {field} 或 {count}"));
+    let total = result[count].as_u64().ok_or_else(malformed)?;
+    let rows = &result[field];
+    if !(rows.is_array() || rows.is_null() && offset >= total) {
+        return Err(malformed());
+    }
+    if rows.as_array().is_some_and(|list| {
+        list.iter()
+            .any(|row| row["id"].as_u64().unwrap_or_default() == 0)
+    }) {
+        return Err(malformed());
+    }
+    Ok(SearchResult {
+        total,
+        offset,
+        limit,
+        tracks: (kind == SearchType::Track).then(|| items(rows, parse_track)),
+        artists: (kind == SearchType::Artist).then(|| items(rows, parse_artist)),
+        albums: (kind == SearchType::Album).then(|| items(rows, parse_album)),
+        playlists: (kind == SearchType::Playlist).then(|| parse_playlists(rows.as_array())),
+    })
 }
 
-fn parse_albums(arr: Option<&Vec<Value>>) -> Vec<Album> {
-    let Some(arr) = arr else { return vec![] };
-    arr.iter()
-        .map(|v| Album {
-            id: v["id"].as_u64().unwrap_or(0),
-            name: v["name"].as_str().unwrap_or("").to_owned(),
-            pic_url: v["picUrl"].as_str().map(String::from),
-        })
-        .collect()
-}
-
-fn parse_artists(arr: Option<&Vec<Value>>) -> Vec<Artist> {
-    let Some(arr) = arr else { return vec![] };
-    arr.iter()
-        .map(|v| Artist {
-            id: v["id"].as_u64().unwrap_or(0),
-            name: v["name"].as_str().unwrap_or("").to_owned(),
-        })
-        .collect()
+pub(crate) fn items<T>(value: &Value, parse: impl Fn(&Value) -> T) -> Vec<T> {
+    value.as_array().into_iter().flatten().map(parse).collect()
 }
 
 fn parse_playlists(arr: Option<&Vec<Value>>) -> Vec<Playlist> {
@@ -169,4 +117,36 @@ fn parse_playlists(arr: Option<&Vec<Value>>) -> Vec<Playlist> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn empty_and_malformed_search_pages_are_distinct() {
+        let empty = parse_page(&json!({"songCount":0}), SearchType::Track, 5, 0).unwrap();
+        assert_eq!(empty.tracks.unwrap().len(), 0);
+        assert!(empty.artists.is_none());
+        for wrong in [
+            json!("unexpected"),
+            json!({"songCount":1}),
+            json!({"songCount":1,"songs":[{}]}),
+        ] {
+            assert!(parse_page(&wrong, SearchType::Track, 5, 0).is_err());
+        }
+        let data = json!({
+            "songCount":9,
+            "songs":[{
+                "id":9, "duration":1000,
+                "artists":[{"id":1, "name":"Test"}], "album":{"id":2}
+            }]
+        });
+        let page = parse_page(&data, SearchType::Track, 4, 8).unwrap();
+        assert_eq!((page.total, page.offset, page.limit), (9, 8, 4));
+        let track = &page.tracks.as_ref().unwrap()[0];
+        assert_eq!(
+            (track.duration_ms, track.album.id, track.artists[0].id),
+            (1000, 2, 1)
+        );
+    }
 }
