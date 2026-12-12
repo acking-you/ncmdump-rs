@@ -34,16 +34,19 @@ jobs:
             target: x86_64-pc-windows-msvc
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Get version from tag
         shell: bash
         run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: Install the pinned Rust toolchain and target
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add "$TARGET"
 
       - name: Install cross (Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -54,18 +57,18 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            cross build --release --target ${{ matrix.target }} -p ncmdump-cli
+            cross build --locked --release --target ${{ matrix.target }} -p ncmdump-cli
           else
-            cargo build --release --target ${{ matrix.target }} -p ncmdump-cli
+            cargo build --locked --release --target ${{ matrix.target }} -p ncmdump-cli
           fi
 
       - name: Build FFI
         shell: bash
         run: |
           if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            cross build --release --target ${{ matrix.target }} -p ncmdump-ffi
+            cross build --locked --release --target ${{ matrix.target }} -p ncmdump-ffi
           else
-            cargo build --release --target ${{ matrix.target }} -p ncmdump-ffi
+            cargo build --locked --release --target ${{ matrix.target }} -p ncmdump-ffi
           fi
 
       - name: Package artifacts

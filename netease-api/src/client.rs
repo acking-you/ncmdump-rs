@@ -20,7 +20,7 @@
 //! }
 //! ```
 //!
-//! Non-200 codes are mapped to [`NeteaseError::Api`](crate::NeteaseError::Api).
+//! Non-200 codes are mapped to [`NeteaseError::Api`].
 
 use crate::auth::Session;
 use crate::crypto::weapi_encrypt;

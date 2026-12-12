@@ -49,7 +49,7 @@ pub enum Command {
     Lyric {
         #[command(flatten)]
         song: Song,
-        /// 分别保存 <ID>.lrc 和 <ID>.tlyric.lrc
+        /// 分别保存 `<ID>.lrc` 和 `<ID>.tlyric.lrc`
         #[arg(short = 'o', long = "out-dir", value_name = "DIR")]
         dir: Option<PathBuf>,
     },
@@ -65,7 +65,7 @@ pub enum Command {
         song: Song,
         #[arg(short, long, default_value = "exhigh")]
         quality: QualityArg,
-        /// 父目录，歌曲保存到其中的 <ID>/ 子目录
+        /// 父目录，歌曲保存到其中的 `<ID>/` 子目录
         #[arg(short, long, value_name = "DIR", default_value = ".")]
         output: PathBuf,
     },
@@ -181,7 +181,7 @@ pub struct LoginMethod {
 
 #[derive(Args)]
 pub struct Song {
-    /// 歌曲 ID、网易云歌曲链接或 netease-<ID>
+    /// 歌曲 ID、网易云歌曲链接或 `netease-<ID>`
     #[arg(value_name = "SONG", value_parser = song_id)]
     pub id: u64,
 }

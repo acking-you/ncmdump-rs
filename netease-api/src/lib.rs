@@ -31,7 +31,7 @@
 //! # Encryption
 //!
 //! POST requests use the WEAPI encryption scheme (double AES-128-CBC + RSA),
-//! matching the Netease web client. See [`crypto`](crate::crypto) (internal).
+//! matching the Netease web client.
 
 pub mod auth;
 mod catalog;

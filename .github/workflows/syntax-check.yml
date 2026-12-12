@@ -1,62 +1,92 @@
 name: Syntax Check
 
 on:
-  workflow_dispatch:
-  push:
-    branches: ["**"]
-    tags-ignore: ["**"]
   pull_request:
-    branches: ["main"]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Optional full base commit SHA. Leave blank to check the entire workspace.
+        required: false
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
-  rust-syntax-check:
+  changes:
+    name: detect affected crates
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha }}
+      HEAD_SHA: ${{ github.sha }}
+    outputs:
+      channel: ${{ steps.detect.outputs.channel }}
+      mode: ${{ steps.detect.outputs.mode }}
+      test_crates: ${{ steps.detect.outputs.test_crates }}
+      clippy_crates: ${{ steps.detect.outputs.clippy_crates }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
         with:
-          components: clippy, rustfmt
+          fetch-depth: 1
+      - name: Test the change selector
+        run: python3 -B scripts/ci_affected.py self-test
+      - name: Detect affected packages and check edited Rust files
+        id: detect
+        run: python3 -B scripts/ci_affected.py detect
 
-      - name: Cache Rust dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --lib --bins -- -D warnings
-
-      - name: Test
-        run: cargo test --locked --workspace
-
-  macos-cli:
-    name: macOS CLI and WebKit login
-    runs-on: macos-latest
-    timeout-minutes: 20
+  rust:
+    name: ${{ matrix.check }}
+    needs: changes
+    if: needs.changes.outputs.mode != 'none'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            check: rust-syntax-check
+          - os: macos-latest
+            check: macOS CLI and WebKit login
+          - os: windows-latest
+            check: Windows CLI and FFI
+    env:
+      MODE: ${{ needs.changes.outputs.mode }}
+      CLIPPY_CRATES: ${{ needs.changes.outputs.clippy_crates }}
+      TEST_CRATES: ${{ needs.changes.outputs.test_crates }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
         with:
-          components: clippy
-      - uses: actions/cache@v4
+          python-version: "3.13"
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        env:
+          CHANNEL: ${{ needs.changes.outputs.channel }}
+        run: rustup toolchain install "$CHANNEL" --profile minimal --component clippy --no-self-update
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-      - name: Lint CLI and login bridge
-        run: cargo clippy --locked -p ncmdump-cli -p netease-api --all-targets -- -D warnings
-      - name: Run offline CLI and API tests
-        run: cargo test --locked -p ncmdump-cli -p netease-api
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Lint first-party packages
+        run: python -B scripts/ci_affected.py clippy
+      - name: Run offline tests including callers
+        run: python -B scripts/ci_affected.py test
+      - name: Build documentation
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: python -B scripts/ci_affected.py doc

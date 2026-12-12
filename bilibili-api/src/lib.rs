@@ -6,8 +6,8 @@
 //! # Authentication
 //!
 //! Bilibili requires a logged-in session for high-quality audio streams.
-//! Use QR code login via [`BilibiliClient::qr_login`] or manually provide
-//! session cookies. The session is persisted to `~/.config/ncmdump/bilibili_session.json`.
+//! Start QR login with [`BilibiliClient::qr_generate`] and check for confirmation
+//! with [`BilibiliClient::qr_poll`].
 //!
 //! # Audio download pipeline
 //!

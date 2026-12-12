@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the workspace toolchain and check affected packages on Linux, macOS and Windows. See [development](docs/development.md) for local verification.
+
 - Add interactive NetEase sign-in with a macOS WebKit window or a terminal QR code. Validate account changes before saving them.
 - Accept multiple search terms, pages, official NetEase resource links and short command aliases. Add album and artist lookups.
 - Add JSON results, shell completions, separate lyric files and `fetch` for a complete song directory. Preserve existing outputs and report incomplete downloads and conversion errors.
