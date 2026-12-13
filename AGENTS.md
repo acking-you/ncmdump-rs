@@ -29,8 +29,10 @@ peer. Keep the suite offline. Avoid help-text and terminal-layout snapshots.
 - Enumerate the exact changed Rust files. Use the pinned `rustfmt` with
   `skip_children=true` on those files only. Never format the workspace.
 - Run locked tests for callers, first-party `clippy --no-deps` with warnings
-  denied and the documentation check. Use a separate build directory and
-  serialize builds when sharing a machine with StaticFlow.
+  denied and the documentation check. On the shared Mac use the
+  [huacnlee/cargo](https://github.com/huacnlee/cargo) on PATH, with the
+  pinned rustc and no target directory overrides. Check disk and compilers
+  before each build, serialize with StaticFlow and keep 30 GB free.
 - Review the diff here. Commit this repository first. Push, tag, release and
   updating the StaticFlow gitlink each require the appropriate authorization.
   Verify the published default branch and CI before advancing a parent gitlink.

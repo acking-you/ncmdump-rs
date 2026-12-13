@@ -7,12 +7,24 @@ edition. Use Python 3.11+ to exercise CI selection.
 
 ## Local verification
 
-On the StaticFlow host, set `CARGO_TARGET_DIR` to
-`$HOME/static-flow-data/cargo-target/ncmdump-rs` on macOS or
-`/mnt/wsl/data4tb/static-flow-data/cargo-target/ncmdump-rs` on WSL. Check
-the volume with `df -h` and check `pgrep -af 'cargo|rustc|trunk|ld|lld|mold'`
-before each build. Inspect `ps -axo pid,comm` on macOS. Wait for other Rust
-builds to finish. Standalone installations can use their normal Cargo target.
+On the shared Mac, `cargo -V` must identify
+[huacnlee/cargo](https://github.com/huacnlee/cargo). Run the PATH executable
+from this checkout so Rustup selects the pinned compiler. Leave
+`CARGO_TARGET_DIR` unset and omit `--target-dir`. The fork shares compatible
+dependencies and worktree builds. The release CLI is still
+`./target/release/ncmdump-cli`. Standalone users and CI can use stock Cargo.
+
+Before each build check `df -h . "${CARGO_HOME:-$HOME/.cargo}"` and
+`pgrep -af 'cargo|rustc|trunk|ld|lld|mold'`. Inspect `ps -axo pid,comm` on
+macOS. Wait for other builds, including StaticFlow and llm-access. Keep at
+least 30 GB free on the Mac. From StaticFlow's `tools/ncmdump-rs` directory,
+prefix Cargo commands below with `../../scripts/local_build.sh` for the fork
+check and disk monitor. For example, build the CLI with
+
+```bash
+../../scripts/local_build.sh cargo build --locked -p ncmdump-cli --release
+./target/release/ncmdump-cli --version
+```
 
 List edits with `git status --short`. For each changed Rust file run
 `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`, then
